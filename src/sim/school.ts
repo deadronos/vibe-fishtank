@@ -1,5 +1,6 @@
 /** Fish behaviour: boids per species, plus walls, obstacles, food and startles. */
 
+import { waterFlow } from "../lib/flow";
 import { clamp, type Vec3 } from "../lib/math";
 import { createRng } from "../lib/noise";
 import { createObstacles, sandHeight, TANK, type Obstacle } from "../world";
@@ -239,17 +240,40 @@ export class School {
   }
 
   private updateFood(dt: number): void {
+    const limitX = TANK.halfX - 0.02;
+    const limitZ = TANK.halfZ - 0.02;
     for (let i = this.food.length - 1; i >= 0; i--) {
       const f = this.food[i];
       f.age += dt;
       if (f.age < 0) continue;
-      const floor = sandHeight(f.x, f.z) + 0.006;
-      // Food floats for a moment before it gets waterlogged and sinks.
-      const sink = FOOD_SINK * clamp((f.age - 1.2) / 3, 0.02, 1);
-      f.y = Math.max(floor, f.y - sink * dt);
-      if (f.y > floor) {
-        f.x += Math.sin(this.time * 0.9 + f.drift) * 0.012 * dt;
-        f.z += Math.cos(this.time * 0.7 + f.drift) * 0.012 * dt;
+      const oldFloor = sandHeight(f.x, f.z) + 0.006;
+      if (f.y > oldFloor) {
+        const [fx, fy, fz] = waterFlow(f.x, f.y, f.z, this.time);
+        // Food floats for a moment before it gets waterlogged and sinks; vertical current
+        // gently modulates sink speed without ever lifting a flake upwards.
+        const baseSink = FOOD_SINK * clamp((f.age - 1.2) / 3, 0.02, 1);
+        const sink = Math.max(0.001, baseSink - fy * 0.25);
+        const nextY = f.y - sink * dt;
+        const nx = clamp(
+          f.x + (fx + Math.sin(this.time * 0.9 + f.drift) * 0.0025) * dt,
+          -limitX,
+          limitX,
+        );
+        const nz = clamp(
+          f.z + (fz + Math.cos(this.time * 0.7 + f.drift) * 0.0025) * dt,
+          -limitZ,
+          limitZ,
+        );
+        const nextFloor = sandHeight(nx, nz) + 0.006;
+        if (nextY >= nextFloor || nextFloor <= f.y) {
+          f.x = nx;
+          f.z = nz;
+          f.y = Math.max(nextY, nextFloor);
+        } else {
+          f.y = Math.max(oldFloor, nextY);
+        }
+      } else {
+        f.y = oldFloor;
       }
       if (f.age > FOOD_LIFE) this.food.splice(i, 1);
     }

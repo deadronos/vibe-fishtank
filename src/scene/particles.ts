@@ -1,5 +1,6 @@
 /** Billboards for suspended specks, the aerator's bubble stream, and food flakes. */
 
+import { waterFlow } from "../lib/flow";
 import { MeshBuilder } from "../lib/geometry";
 import type { Device, Mesh, Pipeline } from "../lib/gpu/types";
 import { mix, type Floats, type Vec3 } from "../lib/math";
@@ -233,11 +234,17 @@ export class Particles implements Drawable {
     };
 
     for (const s of this.specks) {
+      const [fx, fy, fz] = waterFlow(s.x, s.y, s.z, time);
       const phase = s.seed * 60;
-      s.x += Math.sin(time * 0.09 + phase) * 0.008 * dt;
-      s.y += (Math.sin(time * 0.13 + phase * 1.7) * 0.006 - 0.0015) * dt;
-      s.z += Math.cos(time * 0.11 + phase * 0.6) * 0.008 * dt;
+      s.x += (fx + Math.sin(time * 0.35 + phase) * 0.0022) * dt;
+      s.y += (fy - 0.0015 + Math.sin(time * 0.27 + phase * 1.7) * 0.0015) * dt;
+      s.z += (fz + Math.cos(time * 0.31 + phase * 0.6) * 0.0022) * dt;
+      if (s.x < -TANK.halfX) s.x += TANK.halfX * 2;
+      else if (s.x > TANK.halfX) s.x -= TANK.halfX * 2;
+      if (s.z < -TANK.halfZ) s.z += TANK.halfZ * 2;
+      else if (s.z > TANK.halfZ) s.z -= TANK.halfZ * 2;
       if (s.y < 0.08) s.y = TANK.water - 0.02;
+      else if (s.y > TANK.water - 0.01) s.y = 0.09;
       write(s.x, s.y, s.z, s.size, KIND_DUST, s.seed);
     }
 
