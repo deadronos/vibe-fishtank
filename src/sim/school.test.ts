@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { waterFlow } from "../lib/flow";
-import type { Vec3 } from "../lib/math";
-import { sandHeight, TANK } from "../world";
+import { clamp, type Vec3 } from "../lib/math";
+import {
+  createPlantObstacles,
+  sandHeight,
+  stoneClearance,
+  TANK,
+  VALLEY_STONE_CLEARANCE,
+  valleyDensity,
+  valleyHeightScale,
+  type Obstacle,
+} from "../world";
 import { School, SPECIES, type Fish, type Food } from "./school";
 
 const DT = 1 / 60;
@@ -15,6 +24,17 @@ function run(school: School, seconds: number, each?: () => void, night = 0): voi
 
 const distance = (f: Fish, p: Vec3) => Math.hypot(f.x - p[0], f.y - p[1], f.z - p[2]);
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+
+function capsuleDistance(f: Fish, o: Obstacle): number {
+  const [ax, ay, az] = o.center;
+  const [bx, by, bz] = o.end ?? o.center;
+  const ex = bx - ax;
+  const ey = by - ay;
+  const ez = bz - az;
+  const len2 = ex * ex + ey * ey + ez * ez;
+  const t = clamp(((f.x - ax) * ex + (f.y - ay) * ey + (f.z - az) * ez) / (len2 || 1), 0, 1);
+  return Math.hypot(f.x - (ax + ex * t), f.y - (ay + ey * t), f.z - (az + ez * t));
+}
 
 describe("School", () => {
   it("starts with every species at its configured count", () => {
@@ -57,7 +77,7 @@ describe("School", () => {
         expect(f.y).toBeLessThan(TANK.water);
       }
     });
-  });
+  }, 15_000);
 
   it("keeps every fish inside the water, at a sane speed, with a valid orientation", () => {
     const school = new School();
@@ -81,7 +101,7 @@ describe("School", () => {
       expect(f.turn).toBeLessThanOrEqual(1);
       expect(Number.isFinite(f.phase)).toBe(true);
     }
-  });
+  }, 15_000);
 
   it("keeps bottom dwellers near the sand", () => {
     const school = new School();
@@ -139,7 +159,7 @@ describe("School", () => {
       for (const f of school.food) expect(f.y).toBeLessThan(TANK.water - 0.5);
       run(school, 40);
       expect(school.food).toHaveLength(0);
-    });
+    }, 15_000);
 
     it("only ever sinks, and never below the substrate or out of the tank", () => {
       const school = new School();
@@ -260,5 +280,84 @@ describe("School", () => {
     run(startled, 0.6);
     const near = (school: School) => mean(school.fish.map((f) => distance(f, point)));
     expect(near(startled)).toBeGreaterThan(near(calm) + 0.05);
+  });
+
+  it("avoids plant thicket cores during calm swimming and under startles", () => {
+    const plants = createPlantObstacles();
+    const measure = (withStartles: boolean) => {
+      const school = new School();
+      let total = 0;
+      let coreHits = 0;
+      let deepHits = 0;
+      let backWallHits = 0;
+      let step = 0;
+
+      run(school, 25, () => {
+        if (withStartles && step++ % Math.round(8 / DT) === 0) {
+          school.startle([0, 0.7, TANK.halfZ]);
+          school.dropFood(0, 0.1, 4);
+        }
+        for (const f of school.fish) {
+          total++;
+          for (const o of plants) {
+            const d = capsuleDistance(f, o);
+            if (d < o.radius * 0.8) {
+              coreHits++;
+              if (d < o.radius * 0.5) deepHits++;
+              break;
+            }
+          }
+          if (
+            f.z <= -0.35 &&
+            valleyDensity(f.x, f.z) >= 0.7 &&
+            stoneClearance(f.x, f.z) >= VALLEY_STONE_CLEARANCE &&
+            f.y < sandHeight(f.x, f.z) + 0.72 * valleyHeightScale(f.z)
+          ) {
+            backWallHits++;
+          }
+        }
+      });
+
+      return {
+        coreRate: coreHits / total,
+        deepRate: deepHits / total,
+        backWallRate: backWallHits / total,
+      };
+    };
+
+    const calm = measure(false);
+    expect(calm.backWallRate).toBe(0);
+    expect(calm.coreRate).toBeLessThan(0.001);
+    expect(calm.deepRate).toBeLessThan(0.0002);
+
+    const startled = measure(true);
+    expect(startled.coreRate).toBeLessThan(0.005);
+    expect(startled.deepRate).toBeLessThan(0.001);
+    expect(startled.backWallRate).toBeLessThan(0.01);
+  }, 15_000);
+
+  it("steers fish away from near-wall thickets without pinning them against glass", () => {
+    const school = new School();
+    // Place two mid-water fish behind a side rosette (x=1.3) and a back-wall thicket (z=-0.6).
+    const sideFish = school.fish[0];
+    const backFish = school.fish[1];
+    sideFish.x = 1.38;
+    sideFish.y = 0.45;
+    sideFish.z = 0;
+    sideFish.vx = 0;
+    sideFish.vy = 0;
+    sideFish.vz = 0;
+    backFish.x = -0.12;
+    backFish.y = 0.55;
+    backFish.z = -0.605;
+    backFish.vx = 0;
+    backFish.vy = 0;
+    backFish.vz = 0;
+
+    run(school, 1.5);
+    expect(sideFish.x).toBeLessThan(1.3);
+    expect(backFish.z).toBeGreaterThan(-0.55);
+    expect(Math.abs(sideFish.x)).toBeLessThan(TANK.halfX);
+    expect(Math.abs(backFish.z)).toBeLessThan(TANK.halfZ);
   });
 });

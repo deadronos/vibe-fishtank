@@ -356,14 +356,45 @@ export class School {
     }
 
     for (const obstacle of this.obstacles) {
-      const dx = fish.x - obstacle.center[0];
-      const dy = fish.y - obstacle.center[1];
-      const dz = fish.z - obstacle.center[2];
+      let cx = obstacle.center[0];
+      let cy = obstacle.center[1];
+      let cz = obstacle.center[2];
+      if (obstacle.end) {
+        const ex = obstacle.end[0] - cx;
+        const ey = obstacle.end[1] - cy;
+        const ez = obstacle.end[2] - cz;
+        const len2 = ex * ex + ey * ey + ez * ez;
+        const along = clamp(
+          ((fish.x - cx) * ex + (fish.y - cy) * ey + (fish.z - cz) * ez) / (len2 || 1),
+          0,
+          1,
+        );
+        cx += ex * along;
+        cy += ey * along;
+        cz += ez * along;
+      }
+      let dx = fish.x - cx;
+      const dy = fish.y - cy;
+      let dz = fish.z - cz;
+      // Avoid pinning a fish between a near-wall thicket/stone and the glass.
+      if (
+        Math.abs(cx) > limitX - obstacle.radius &&
+        Math.sign(fish.x) === Math.sign(cx) &&
+        Math.abs(fish.x) > Math.abs(cx)
+      ) {
+        dx = -Math.sign(cx) * Math.max(0.02, Math.abs(dx));
+      }
+      if (cz < -limitZ + obstacle.radius && fish.z < cz) {
+        dz = Math.max(0.02, Math.abs(dz));
+      }
       const range = obstacle.radius + 0.1 + fish.scale * 0.5;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 < range * range && d2 > 1e-6) {
         const d = Math.sqrt(d2);
-        const push = ((range - d) / range) * 7;
+        let push = ((range - d) / range) * 7;
+        if (d < obstacle.radius) {
+          push += ((obstacle.radius - d) / obstacle.radius) * 14;
+        }
         ax += (dx / d) * push;
         ay += def.bottom ? 0 : (dy / d) * push;
         az += (dz / d) * push;
