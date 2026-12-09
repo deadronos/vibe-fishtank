@@ -3,7 +3,7 @@
 import { FLOW_CONFIG } from "../lib/flow";
 import { MeshBuilder } from "../lib/geometry";
 import type { Device, Mesh, Pipeline } from "../lib/gpu/types";
-import { clamp, mix, TAU, type Vec3 } from "../lib/math";
+import { mix, TAU, type Vec3 } from "../lib/math";
 import { createRng, fbm3, type Rng } from "../lib/noise";
 import {
   FRAME_GLSL,
@@ -20,7 +20,16 @@ import {
   type Drawable,
   type SceneTargets,
 } from "./common";
-import { sandHeight, stoneClearance } from "../world";
+import {
+  ROSETTES,
+  sandHeight,
+  stoneClearance,
+  VALLEY_STONE_CLEARANCE,
+  VALLEY_THRESHOLD,
+  VALLEY_Z_MAX,
+  valleyDensity,
+  valleyHeightScale,
+} from "../world";
 
 const f = (x: number): string => x.toFixed(6);
 const vec3Glsl = (v: Vec3): string => `vec3(${f(v[0])}, ${f(v[1])}, ${f(v[2])})`;
@@ -239,13 +248,10 @@ function plantValley(out: number[], rng: Rng): void {
   // Tall ribbon grass, thick along the back glass and in the corners.
   for (let i = 0; i < 720; i++) {
     const x = mix(-TANK.halfX + 0.03, TANK.halfX - 0.03, rng());
-    const z = mix(-TANK.halfZ + 0.03, 0.05, Math.pow(rng(), 1.6));
-    const clump = fbm3(x * 3.5, 1, z * 3.5, 2);
-    const corner = Math.abs(x) / TANK.halfX;
-    const backness = 1 - clamp((z + TANK.halfZ) / 0.7, 0, 1);
-    if (clump + backness * 0.3 + corner * 0.15 < 0.62) continue;
-    if (stoneClearance(x, z) < 0.25) continue;
-    const height = mix(0.42, 1.02, Math.pow(rng(), 0.7)) * (0.72 + 0.3 * backness);
+    const z = mix(-TANK.halfZ + 0.03, VALLEY_Z_MAX, Math.pow(rng(), 1.6));
+    if (valleyDensity(x, z) < VALLEY_THRESHOLD) continue;
+    if (stoneClearance(x, z) < VALLEY_STONE_CLEARANCE) continue;
+    const height = mix(0.42, 1.02, Math.pow(rng(), 0.7)) * valleyHeightScale(z);
     push(
       out,
       x,
@@ -331,12 +337,9 @@ export class Plants implements Drawable {
     const rng = createRng(4242);
     const data: number[] = [];
     plantValley(data, rng);
-    plantRosette(data, rng, -0.18, -0.42, 22, 0.62, 0.5);
-    plantRosette(data, rng, 1.3, 0.0, 16, 0.5, 0.3);
-    plantRosette(data, rng, -1.32, 0.3, 14, 0.42, 0.94);
-    plantRosette(data, rng, 0.62, -0.46, 14, 0.46, 0.94);
-    plantRosette(data, rng, -0.34, 0.26, 10, 0.2, 0.8);
-    plantRosette(data, rng, 0.72, 0.34, 11, 0.2, 0.8);
+    for (const r of ROSETTES) {
+      plantRosette(data, rng, r.x, r.z, r.leaves, r.size, r.hue);
+    }
     plantCarpet(data, rng);
     this.mesh.setInstances(new Float32Array(data), data.length / FLOATS_PER_INSTANCE);
   }

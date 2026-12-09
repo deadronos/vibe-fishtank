@@ -1,11 +1,11 @@
 /**
  * The shared world: the tank's dimensions, the volume of water in it, and the aquascape — where
- * the sand rises and where the stones and driftwood sit. The simulation and the scene both read
- * this, so neither depends on the other.
+ * the sand rises and where the stones, driftwood and plant thickets sit. The simulation and the
+ * scene both read this, so neither depends on the other.
  */
 
 import { fbm3 } from "./lib/noise";
-import { clamp, smoothstep, type Vec3 } from "./lib/math";
+import { clamp, mix, smoothstep, type Vec3 } from "./lib/math";
 
 export const TANK = {
   halfX: 1.5,
@@ -75,9 +75,96 @@ export function sandHeight(x: number, z: number): number {
   return h;
 }
 
+export interface Rosette {
+  x: number;
+  z: number;
+  leaves: number;
+  size: number;
+  hue: number;
+}
+
+/** Specimen rosettes placed by hand in the midground and foreground. */
+export const ROSETTES: readonly Rosette[] = [
+  { x: -0.18, z: -0.42, leaves: 22, size: 0.62, hue: 0.5 },
+  { x: 1.3, z: 0.0, leaves: 16, size: 0.5, hue: 0.3 },
+  { x: -1.32, z: 0.3, leaves: 14, size: 0.42, hue: 0.94 },
+  { x: 0.62, z: -0.46, leaves: 14, size: 0.46, hue: 0.94 },
+  { x: -0.34, z: 0.26, leaves: 10, size: 0.2, hue: 0.8 },
+  { x: 0.72, z: 0.34, leaves: 11, size: 0.2, hue: 0.8 },
+];
+
+export const VALLEY_THRESHOLD = 0.62;
+export const VALLEY_STONE_CLEARANCE = 0.25;
+export const VALLEY_Z_MAX = 0.05;
+
+const valleyBackness = (z: number): number => 1 - clamp((z + TANK.halfZ) / 0.7, 0, 1);
+
+/** Clump field shared between ribbon-grass placement and coarse thicket obstacles. */
+export function valleyDensity(x: number, z: number): number {
+  const clump = fbm3(x * 3.5, 1, z * 3.5, 2);
+  const corner = Math.abs(x) / TANK.halfX;
+  return clump + valleyBackness(z) * 0.3 + corner * 0.15;
+}
+
+/** Height multiplier for ribbon grass, taller near the back glass. */
+export function valleyHeightScale(z: number): number {
+  return 0.72 + 0.3 * valleyBackness(z);
+}
+
 export interface Obstacle {
   center: Vec3;
+  /** Optional capsule end point; omitted for spherical obstacles. */
+  end?: Vec3;
   radius: number;
+}
+
+const VALLEY_ROWS = [
+  { z: -0.6, radius: 0.17, minDensity: 0.68 },
+  { z: -0.42, radius: 0.14, minDensity: 0.74 },
+  { z: -0.24, radius: 0.11, minDensity: 0.8 },
+] as const;
+
+const VALLEY_COLS = 13;
+
+/** Coarse vertical capsule obstacles matching dense valley-grass clumps and rosettes. */
+export function createPlantObstacles(): Obstacle[] {
+  const obstacles: Obstacle[] = [];
+  for (const row of VALLEY_ROWS) {
+    const h = 0.72 * valleyHeightScale(row.z);
+    for (let c = 0; c < VALLEY_COLS; c++) {
+      const x = mix(-TANK.halfX + 0.1, TANK.halfX - 0.1, c / (VALLEY_COLS - 1));
+      let hits = 0;
+      let sum = 0;
+      for (let dz = -0.06; dz <= 0.06; dz += 0.06) {
+        for (let dx = -0.07; dx <= 0.07; dx += 0.07) {
+          const sx = clamp(x + dx, -TANK.halfX + 0.03, TANK.halfX - 0.03);
+          const sz = clamp(row.z + dz, -TANK.halfZ + 0.03, VALLEY_Z_MAX);
+          const density = valleyDensity(sx, sz);
+          if (density >= VALLEY_THRESHOLD && stoneClearance(sx, sz) >= VALLEY_STONE_CLEARANCE) {
+            hits++;
+          }
+          sum += density;
+        }
+      }
+      if (hits >= 6 && sum / 9 >= row.minDensity) {
+        const yBase = sandHeight(x, row.z);
+        obstacles.push({
+          center: [x, yBase, row.z],
+          end: [x, Math.min(TANK.water - 0.04, yBase + h), row.z],
+          radius: row.radius,
+        });
+      }
+    }
+  }
+  for (const rosette of ROSETTES) {
+    const yBase = sandHeight(rosette.x, rosette.z);
+    obstacles.push({
+      center: [rosette.x, yBase, rosette.z],
+      end: [rosette.x, Math.min(TANK.water - 0.04, yBase + rosette.size * 0.78), rosette.z],
+      radius: rosette.size * 0.26,
+    });
+  }
+  return obstacles;
 }
 
 export function createObstacles(): Obstacle[] {
@@ -88,6 +175,7 @@ export function createObstacles(): Obstacle[] {
   for (const branch of DRIFTWOOD) {
     for (const point of branch) obstacles.push({ center: point, radius: 0.09 });
   }
+  obstacles.push(...createPlantObstacles());
   return obstacles;
 }
 

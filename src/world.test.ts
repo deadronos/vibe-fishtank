@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { createObstacles, DRIFTWOOD, sandHeight, STONES, stoneClearance, TANK } from "./world";
+import {
+  createObstacles,
+  createPlantObstacles,
+  DRIFTWOOD,
+  ROSETTES,
+  sandHeight,
+  STONES,
+  stoneClearance,
+  TANK,
+  VALLEY_STONE_CLEARANCE,
+  VALLEY_THRESHOLD,
+  VALLEY_Z_MAX,
+  valleyDensity,
+  valleyHeightScale,
+} from "./world";
 
 const grid = (n: number): [number, number][] => {
   const points: [number, number][] = [];
@@ -52,10 +66,63 @@ describe("stoneClearance", () => {
   });
 });
 
+describe("valleyDensity and valleyHeightScale", () => {
+  it("increases toward the back wall and corners", () => {
+    expect(valleyDensity(0, -TANK.halfZ + 0.05)).toBeGreaterThan(valleyDensity(0, 0.2));
+    expect(valleyDensity(TANK.halfX - 0.05, -0.3)).toBeGreaterThan(valleyDensity(0, -0.3) - 0.5);
+    expect(valleyHeightScale(-TANK.halfZ)).toBeGreaterThan(valleyHeightScale(VALLEY_Z_MAX));
+    expect(valleyHeightScale(VALLEY_Z_MAX)).toBeCloseTo(0.72, 5);
+  });
+});
+
+describe("createPlantObstacles", () => {
+  it("generates deterministic capsule obstacles bounded inside the tank", () => {
+    const first = createPlantObstacles();
+    const second = createPlantObstacles();
+    expect(first).toEqual(second);
+    expect(first.length).toBeGreaterThan(ROSETTES.length);
+    for (const obs of first) {
+      expect(obs.end).toBeDefined();
+      const [x, yBase, z] = obs.center;
+      const [ex, yTop, ez] = obs.end!;
+      expect(ex).toBe(x);
+      expect(ez).toBe(z);
+      expect(Math.abs(x)).toBeLessThan(TANK.halfX);
+      expect(Math.abs(z)).toBeLessThan(TANK.halfZ);
+      expect(yBase).toBeCloseTo(sandHeight(x, z), 6);
+      expect(yTop).toBeGreaterThan(yBase);
+      expect(yTop).toBeLessThan(TANK.water);
+      expect(obs.radius).toBeGreaterThan(0);
+    }
+  });
+
+  it("matches rosette placements and valley clump regions", () => {
+    const obstacles = createPlantObstacles();
+    const valleyObstacles = obstacles.slice(0, obstacles.length - ROSETTES.length);
+    const rosetteObstacles = obstacles.slice(obstacles.length - ROSETTES.length);
+
+    expect(rosetteObstacles).toHaveLength(ROSETTES.length);
+    rosetteObstacles.forEach((obs, i) => {
+      const rosette = ROSETTES[i];
+      expect(obs.center[0]).toBe(rosette.x);
+      expect(obs.center[2]).toBe(rosette.z);
+      expect(obs.radius).toBeCloseTo(rosette.size * 0.26, 6);
+    });
+
+    for (const obs of valleyObstacles) {
+      const [x, , z] = obs.center;
+      expect(z).toBeLessThanOrEqual(VALLEY_Z_MAX);
+      expect(valleyDensity(x, z)).toBeGreaterThanOrEqual(VALLEY_THRESHOLD - 0.08);
+      expect(stoneClearance(x, z)).toBeGreaterThanOrEqual(VALLEY_STONE_CLEARANCE - 0.15);
+    }
+  });
+});
+
 describe("createObstacles", () => {
-  it("has one obstacle per stone and per driftwood point", () => {
+  it("has one obstacle per stone, driftwood point, and plant thicket", () => {
     const points = DRIFTWOOD.reduce((sum, branch) => sum + branch.length, 0);
-    expect(createObstacles()).toHaveLength(STONES.length + points);
+    const plants = createPlantObstacles().length;
+    expect(createObstacles()).toHaveLength(STONES.length + points + plants);
   });
 
   it("sits stone obstacles on the sand", () => {
