@@ -48,7 +48,7 @@ void main() {
   vec3 V = normalize(uCamPos - P);
 
   if (vMaterial == ${LAMP}) {
-    outColor = vec4(uLightCol * 1.5, 1.0);
+    outColor = vec4(uLightCol * mix(1.5, 0.68, uDay), 1.0);
     return;
   }
   if (vMaterial == ${BACKDROP}) {
@@ -138,7 +138,7 @@ const CABINET_HALF = vec2f(1.64, 0.8);
   let V = normalize(frame.camPos - P);
 
   if (v.material == ${LAMP}) {
-    return vec4f(frame.lightCol * 1.5, 1.0);
+    return vec4f(frame.lightCol * mix(1.5, 0.68, frame.day), 1.0);
   }
   if (v.material == ${BACKDROP}) {
     let h = smoothstep(0.0, 1.0, P.y / WATER_Y);
