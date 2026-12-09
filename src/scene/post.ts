@@ -2,6 +2,7 @@
 
 import type { Device, Pass, Pipeline, Texture, TextureDesc, Uniforms } from "../lib/gpu/types";
 import type { Floats } from "../lib/math";
+import { VIGNETTE_STRENGTH, vignetteScale } from "../vignette";
 import {
   FRAME_GLSL,
   FRAME_WGSL,
@@ -205,9 +206,10 @@ float noise(vec2 p) {
 }
 void main() {
   float uTime = uP.x;
+  vec2 uVigScale = uP.yz;
   vec3 hdr = texture(uScene, vUv).rgb + texture(uShafts, vUv).rgb + texture(uBloom, vUv).rgb * 0.2;
-  vec2 q = vUv - 0.5;
-  hdr *= 1.0 - dot(q, q) * 0.72;
+  vec2 q = (vUv - 0.5) * uVigScale;
+  hdr *= max(1.0 - dot(q, q) * ${VIGNETTE_STRENGTH.toFixed(6)}, 0.0);
   vec3 c = aces(hdr * 1.08);
   c = pow(c, vec3(1.0 / 2.2));
   c += (noise(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0 * 1.6;
@@ -233,8 +235,8 @@ fn noise(q: vec2f) -> f32 {
   var hdr = textureSample(sceneTex, sceneSamp, v.uv).rgb
     + textureSample(shaftsTex, shaftsSamp, v.uv).rgb
     + textureSample(bloomTex, bloomSamp, v.uv).rgb * 0.2;
-  let q = v.uv - 0.5;
-  hdr *= 1.0 - dot(q, q) * 0.72;
+  let q = (v.uv - 0.5) * p.yz;
+  hdr *= max(1.0 - dot(q, q) * ${VIGNETTE_STRENGTH.toFixed(6)}, 0.0);
   var c = aces(hdr * 1.08);
   c = pow(c, vec3f(1.0 / 2.2));
   c += (noise(v.pos.xy + fract(p.x) * 61.0) - 0.5) / 255.0 * 1.6;
@@ -429,9 +431,10 @@ export class PostPipeline {
       });
     }
 
+    const [vigX, vigY] = vignetteScale(this.width, this.height);
     fullscreen("composite", "canvas", (pass) => {
       pass.draw(this.composite, null, {
-        params: params(time, 0),
+        params: params(time, vigX, vigY),
         textures: [t.resolveColor, t.shafts, t.bloomUp[0]],
       });
     });
