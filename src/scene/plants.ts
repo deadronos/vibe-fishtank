@@ -1,12 +1,15 @@
 /** Instanced aquatic plants, all drawn from one bendable leaf-strip mesh. */
 
+import { FLOW_CONFIG } from "../lib/flow";
 import { MeshBuilder } from "../lib/geometry";
 import type { Device, Mesh, Pipeline } from "../lib/gpu/types";
-import { clamp, mix, TAU } from "../lib/math";
+import { clamp, mix, TAU, type Vec3 } from "../lib/math";
 import { createRng, fbm3, type Rng } from "../lib/noise";
 import {
   FRAME_GLSL,
   FRAME_WGSL,
+  NOISE_GLSL,
+  NOISE_WGSL,
   scenePipeline,
   shader,
   shadowPipeline,
@@ -19,13 +22,25 @@ import {
 } from "./common";
 import { sandHeight, stoneClearance } from "../world";
 
-const LEAF_VS = `${FRAME_GLSL}
+const f = (x: number): string => x.toFixed(6);
+const vec3Glsl = (v: Vec3): string => `vec3(${f(v[0])}, ${f(v[1])}, ${f(v[2])})`;
+const vec3Wgsl = (v: Vec3): string => `vec3f(${f(v[0])}, ${f(v[1])}, ${f(v[2])})`;
+
+const LEAF_VS = `${FRAME_GLSL}${NOISE_GLSL}
 layout(location = 0) in vec3 aPos;
 layout(location = 2) in vec2 aUv;
 layout(location = 4) in vec4 iBase;     // xyz, height
 layout(location = 5) in vec4 iShape;    // yaw, width, phase, broadness
 layout(location = 6) in vec2 iBend;     // outward tilt, hue
 out vec3 vP; out vec3 vN; out vec2 vUv; out float vHue; out float vBroad;
+
+vec3 waterFlow(vec3 pos, float time) {
+  vec3 p = pos * ${f(FLOW_CONFIG.scale)} + ${vec3Glsl(FLOW_CONFIG.timeDrift)} * time;
+  float fx = vnoise(p + ${vec3Glsl(FLOW_CONFIG.offsetX)}) - 0.5;
+  float fy = vnoise(p + ${vec3Glsl(FLOW_CONFIG.offsetY)}) - 0.5;
+  float fz = vnoise(p + ${vec3Glsl(FLOW_CONFIG.offsetZ)}) - 0.5;
+  return vec3(fx, fy, fz) * ${vec3Glsl(FLOW_CONFIG.strength)};
+}
 
 void main() {
   float t = aUv.y;
@@ -36,11 +51,16 @@ void main() {
   vec3 dir = vec3(cos(yaw), 0.0, sin(yaw));
   vec3 across = vec3(-dir.z, 0.0, dir.x);
 
-  float sway = sin(uTime * 0.72 + phase + t * 2.3) + 0.45 * sin(uTime * 1.43 + phase * 1.7 + t * 4.1);
+  vec3 flow = waterFlow(iBase.xyz + vec3(0.0, height * t, 0.0), uTime);
+  float flowPhase = dot(flow.xz, vec2(28.0, 22.0)) + flow.y * 16.0;
+  float sway = sin(uTime * 0.72 + phase + flowPhase + t * 2.3)
+    + 0.45 * sin(uTime * 1.43 + phase * 1.7 + flowPhase * 1.4 + t * 4.1);
   float bend = t * t * height;
   vec3 spine = vec3(0.0, height * t * (1.0 - tilt * t * 0.42), 0.0);
   spine += dir * (tilt * bend + sway * 0.075 * bend);
   spine += across * (sway * 0.11 * bend + sin(t * 9.0 + phase) * 0.018 * t * (1.0 - broad));
+  // Shared current leans the blade horizontally in the same direction as dust and food.
+  spine.xz += flow.xz * (mix(2.4, 1.4, broad) * bend);
 
   float narrow = 1.0 - t * 0.82;
   float oval = pow(sin(PI * clamp(t, 0.0, 1.0)), 0.6);
@@ -96,7 +116,7 @@ void main() {
   outColor = vec4(applyWater(col, vP), 1.0);
 }`;
 
-const LEAF_WGSL = `${FRAME_WGSL}${WATER_WGSL}
+const LEAF_WGSL = `${FRAME_WGSL}${NOISE_WGSL}${WATER_WGSL}
 struct VIn {
   @location(0) pos: vec3f,
   @location(2) uv: vec2f,
@@ -113,6 +133,14 @@ struct VOut {
   @location(4) broad: f32,
 }
 
+fn waterFlow(pos: vec3f, time: f32) -> vec3f {
+  let p = pos * ${f(FLOW_CONFIG.scale)} + ${vec3Wgsl(FLOW_CONFIG.timeDrift)} * time;
+  let fx = vnoise(p + ${vec3Wgsl(FLOW_CONFIG.offsetX)}) - 0.5;
+  let fy = vnoise(p + ${vec3Wgsl(FLOW_CONFIG.offsetY)}) - 0.5;
+  let fz = vnoise(p + ${vec3Wgsl(FLOW_CONFIG.offsetZ)}) - 0.5;
+  return vec3f(fx, fy, fz) * ${vec3Wgsl(FLOW_CONFIG.strength)};
+}
+
 @vertex fn vs(v: VIn) -> VOut {
   let t = v.uv.y;
   let side = v.pos.x;
@@ -125,11 +153,16 @@ struct VOut {
   let dir = vec3f(cos(yaw), 0.0, sin(yaw));
   let across = vec3f(-dir.z, 0.0, dir.x);
 
-  let sway = sin(frame.time * 0.72 + phase + t * 2.3) + 0.45 * sin(frame.time * 1.43 + phase * 1.7 + t * 4.1);
+  let flow = waterFlow(v.base.xyz + vec3f(0.0, height * t, 0.0), frame.time);
+  let flowPhase = dot(flow.xz, vec2f(28.0, 22.0)) + flow.y * 16.0;
+  let sway = sin(frame.time * 0.72 + phase + flowPhase + t * 2.3)
+    + 0.45 * sin(frame.time * 1.43 + phase * 1.7 + flowPhase * 1.4 + t * 4.1);
   let bend = t * t * height;
   var spine = vec3f(0.0, height * t * (1.0 - tilt * t * 0.42), 0.0);
   spine += dir * (tilt * bend + sway * 0.075 * bend);
   spine += across * (sway * 0.11 * bend + sin(t * 9.0 + phase) * 0.018 * t * (1.0 - broad));
+  // Shared current leans the blade horizontally in the same direction as dust and food.
+  spine += vec3f(flow.x, 0.0, flow.z) * (mix(2.4, 1.4, broad) * bend);
 
   let narrow = 1.0 - t * 0.82;
   let oval = pow(sin(PI * clamp(t, 0.0, 1.0)), 0.6);

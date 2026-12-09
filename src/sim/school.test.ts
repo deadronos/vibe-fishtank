@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { waterFlow } from "../lib/flow";
 import type { Vec3 } from "../lib/math";
 import { sandHeight, TANK } from "../world";
 import { School, SPECIES, type Fish, type Food } from "./school";
@@ -188,6 +189,44 @@ describe("School", () => {
         school.update(DT);
         expect(eater!.target).toBeNull();
       }
+    });
+
+    it("drifts sinking flakes coherently with the shared flow field", () => {
+      const school = new School();
+      // Drop in a far corner so flakes sink uninterrupted for several seconds.
+      school.dropFood(-1.35, 0.55, 6);
+      run(school, 0.7);
+      const active = school.food.filter((f) => f.age >= 0);
+      expect(active.length).toBeGreaterThan(0);
+      const start = active.map((f) => ({ f, x: f.x, y: f.y, z: f.z }));
+
+      run(school, 1.0);
+      let aligned = 0;
+      for (const s of start) {
+        if (!school.food.includes(s.f)) continue;
+        const [fx, , fz] = waterFlow(s.x, s.y, s.z, 1.2);
+        const dx = s.f.x - s.x;
+        const dz = s.f.z - s.z;
+        if (dx * fx + dz * fz > 0) aligned++;
+      }
+      expect(aligned).toBeGreaterThan(0);
+    });
+
+    it("keeps food inside tank bounds and monotonic along sloping sand under drift", () => {
+      const school = new School();
+      school.dropFood(TANK.halfX - 0.01, TANK.halfZ - 0.01, 15);
+      school.dropFood(-TANK.halfX + 0.01, -TANK.halfZ + 0.01, 15);
+      const lastY = new Map<Food, number>();
+      run(school, 18, () => {
+        for (const flake of school.food) {
+          const previous = lastY.get(flake);
+          if (previous !== undefined) expect(flake.y).toBeLessThanOrEqual(previous + 1e-12);
+          lastY.set(flake, flake.y);
+          expect(flake.y).toBeGreaterThanOrEqual(sandHeight(flake.x, flake.z) + 0.006 - 1e-9);
+          expect(Math.abs(flake.x)).toBeLessThan(TANK.halfX);
+          expect(Math.abs(flake.z)).toBeLessThan(TANK.halfZ);
+        }
+      });
     });
   });
 
